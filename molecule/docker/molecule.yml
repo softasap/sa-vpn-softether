@@ -1,0 +1,39 @@
+---
+dependency:
+  name: galaxy
+driver:
+  name: docker
+platforms:
+  - name: ubuntu2404
+    image: "geerlingguy/docker-ubuntu2404-ansible:latest"
+    # Safe systemd-in-container recipe (cgroup v2) — see sa-A-sample AGENTS.md
+    # "Docker scenario: host isolation": never bind host /sys/fs/cgroup and
+    # never use cgroupns_mode: host (containerized systemd can kill host
+    # services — observed host reboots). The wrapper mounts a fresh cgroup2
+    # inside the private cgroup namespace, confined to this container's scope.
+    command: ${MOLECULE_DOCKER_COMMAND:-/bin/sh -c 'mount -t cgroup2 cgroup /sys/fs/cgroup && exec /sbin/init'}
+    command_handling: correct
+    cgroupns_mode: private
+    privileged: true
+    pre_build_image: true
+  - name: ubuntu2604
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    # Safe systemd-in-container recipe — see ubuntu2404 comment.
+    command: ${MOLECULE_DOCKER_COMMAND:-/bin/sh -c 'mount -t cgroup2 cgroup /sys/fs/cgroup && exec /sbin/init'}
+    command_handling: correct
+    cgroupns_mode: private
+    privileged: true
+    pre_build_image: true
+provisioner:
+  name: ansible
+  log: true
+  inventory:
+    host_vars:
+      ubuntu2404:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+      ubuntu2604:
+        role_under_test: ${MOLECULE_TEST_ROLE:-role_under_test}
+verifier:
+  name: ansible
+scenario:
+  name: docker

@@ -1,23 +1,33 @@
+#!/bin/bash
+
+# Provisions the box play (box.yml) against a remote host using plain
+# ansible-playbook. Connection parameters come from the environment:
+#   REMOTE_HOST   (required) address of the target box
+#   BOX_DEPLOY_USER    (optional, default root)
+#   BOX_DEPLOY_PASS    (optional) ssh password, if not using keys
+#   BOX_NAME      (optional, default sa-vpn-softether-box)
+
 # Static parameters
-WORKSPACE=./
+WORKSPACE=$(
+  cd "$(dirname "$0")"
+  pwd
+)
+
 BOX_PLAYBOOK=$WORKSPACE/box.yml
-BOX_NAME=sixteen
-BOX_ADDRESS=192.168.0.20
-BOX_USER=slavko
-BOX_PWD=
+BOX_NAME=${BOX_NAME:-sa-vpn-softether-box}
+BOX_ADDRESS=${REMOTE_HOST:?REMOTE_HOST is required}
+BOX_USER=${BOX_DEPLOY_USER:-root}
 
-prudentia ssh <<EOF
-unregister $BOX_NAME
+# Write safe shell scripts
+set -euf -o pipefail
+# Keep environment clean
+export LC_ALL="C"
 
-register
-$BOX_PLAYBOOK
-$BOX_NAME
-$BOX_ADDRESS
-$BOX_USER
-$BOX_PWD
+EXTRA_OPTS=()
+if [ -n "${BOX_DEPLOY_PASS:-}" ]; then
+  EXTRA_OPTS+=(--extra-vars "ansible_password=${BOX_DEPLOY_PASS}")
+fi
 
-verbose 4
-set box_address $BOX_ADDRESS
-
-provision $BOX_NAME
-EOF
+ansible-playbook -i "${BOX_ADDRESS}," -u "${BOX_USER}" \
+  "${EXTRA_OPTS[@]}" \
+  "${BOX_PLAYBOOK}"

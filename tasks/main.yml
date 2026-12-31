@@ -1,5 +1,9 @@
 ---
+# tasks file for sa-vpn-softether
 
-  - include_tasks: use/__detect_init_system.yml
+  - name: Detect the init system (upstart_system fact kept for legacy compat)
+    ansible.builtin.include_tasks: tasks/use/__detect_init_system.yml
+    when: upstart_system is not defined
 
-  - include_tasks: tasks_softether.yml
+  - name: Install and wire SoftEther VPN server
+    ansible.builtin.include_tasks: tasks_softether.yml

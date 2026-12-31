@@ -1,24 +1,44 @@
 ---
 # defaults file for sa-vpn-softether
 
-role_dir: "{{role_path}}"
+root_dir: "{{ role_path }}"
+role_dir: "{{ role_path }}"
 
-softether_version: "4.34-9745-beta"
-# dummy why would download link contain build date?
-softether_version_date: "2020.04.05" 
+# ------------------------------------------------------------------
+# Version pin (§2i bump, boilerplate migration 2026-12-31).
+# Old: 4.34-9745-beta (2020.04.05, SoftEtherVPN_Stable configure/make tree).
+# New: 5.2.5192 (github tag; internal version 5.02.5192, released
+# 2026-11-23) from the actively maintained SoftEtherVPN/SoftEtherVPN
+# repository — the 5.x line is CMake-based and supports OpenSSL 3 and
+# musl (USE_MUSL=YES, documented in upstream src/BUILD_UNIX.md).
+# No upstream checksum is published with releases; the SHA-256 below is
+# pinned by this role at migration time (recompute when bumping).
+# ------------------------------------------------------------------
+softether_version: "5.2.5192"
+softether_checksum: "sha256:2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0"
+# internal version string the built binaries report (vpncmd ServerInfoGet)
+softether_internal_version: "5.02 Build 5192"
 
-# set true to add {{softether_home}} to PATH env via /etc/profile.d/softether.sh
+# set true to add {{ softether_location }}/bin to PATH
+# via /etc/profile.d/softether.sh
 option_add_to_path: false
 
-#SecureNAT is a combination of Virtual NAT and DHCP Server function. You can enable SecureNAT using the command below:
+# SecureNAT is a combination of Virtual NAT and DHCP Server function.
+# You can enable SecureNAT using the command below:
 softether_option_securenat: true
 softether_option_bridge: false
 
 softether_location: /opt
-softether_home: "{{softether_location}}/vpnserver"
+# 5.x install layout (CMAKE_INSTALL_PREFIX={{ softether_location }},
+# CMAKE_INSTALL_LIBEXECDIR=libexec): the working directory holding
+# vpn_server.config, generated/ and hamcore.se2 is
+# {{ softether_location }}/libexec/softether/vpnserver — the legacy 4.x
+# layout was a flat {{ softether_location }}/vpnserver (see README).
+softether_home: "{{ softether_location }}/libexec/softether/vpnserver"
+# source download/build directory (role-managed, under the same root)
+softether_src_dir: "{{ softether_location }}/src"
 softether_lang: en
-softether_fqdn: "{{ansible_host}}"
-
+softether_fqdn: "{{ ansible_host }}"
 
 # ============== IPSEC ===================
 softether_option_ipsec: true
@@ -28,20 +48,16 @@ softether_ipsec_etherip: no
 softether_ipsec_presharedkey: "[1KH;+r-X#cvhpv7Y6=#;[{u"
 # /============== IPSEC ===================
 
-
 # ============== OPENVPN ===================
 softether_option_openvpn: true
 softether_openvpn_port: 1194
-softether_openvpn_config: "{{softether_home}}/generated/openvpn_config.zip"
+softether_openvpn_config: "{{ softether_home }}/generated/openvpn_config.zip"
 # /============== OPENVPN ===================
-
-
 
 # ============== Bridge ===================
 softether_bridge_device: soft
 softether_bridge_tap: no
 # ============== /Bridge ===================
-
 
 # ============== Users ===================
 softether_vpn_users:
@@ -57,7 +73,77 @@ softether_sysctl_conf_lines:
       value: '1'
     }
 
-
 # =========== INIT SCENARIONS ===============
 
 softether_init_script: scenarios/create_hub
+
+# ------------------------------------------------------------------
+# Build toolchain (5.x CMake build; requirements per upstream
+# src/BUILD_UNIX.md: cmake, C compiler, make, pthread, OpenSSL,
+# readline, ncurses, zlib, libsodium; iconv optional). EL9 needs EPEL
+# for libsodium-devel. Alpine builds with USE_MUSL=YES (documented
+# upstream musl path).
+# ------------------------------------------------------------------
+softether_packages:
+  Debian:
+    - cmake
+    - gcc
+    - g++
+    - make
+    - pkgconf
+    - libssl-dev
+    - libncurses-dev
+    - libreadline-dev
+    - libsodium-dev
+    - zlib1g-dev
+  RedHat:
+    - epel-release
+    - cmake
+    - gcc
+    - gcc-c++
+    - make
+    - pkgconf
+    - openssl-devel
+    - libsodium-devel
+    - readline-devel
+    - ncurses-devel
+    - zlib-devel
+  Suse:
+    - cmake
+    - gcc
+    - gcc-c++
+    - make
+    - pkgconf
+    - libopenssl-devel
+    - libsodium-devel
+    - readline-devel
+    - ncurses-devel
+    - zlib-devel
+softether_packages_alpine:
+  - build-base
+  - cmake
+  - pkgconf
+  - openssl-dev
+  - libsodium-dev
+  - readline-dev
+  - ncurses-dev
+  - zlib-dev
+  - linux-headers
+  - xz  # busybox tar cannot unarchive .tar.xz without it
+  - rsync  # only needed for the openvpn-tag artifact pull
+softether_packages_resolved: >-
+  {{ softether_packages_alpine if ansible_os_family == 'Alpine'
+     else softether_packages[ansible_os_family] | default(['gcc', 'make', 'cmake']) }}
+
+# parallelism for the compile step
+softether_build_jobs: "{{ ansible_processor_vcpus | default(2) }}"
+
+# Extra cmake -D flags appended to the configure invocation.
+# The role always passes -DOQS_ENABLE=OFF: upstream defaults the bundled
+# post-quantum provider ON for OpenSSL < 3.5, but its bundled
+# oqs-provider does not compile against its bundled liboqs there
+# (OQS_SIG_alg_snova_SNOVA_I_K undeclared — observed on ubuntu24.04,
+# openssl 3.0.13, 2026-12-31). OpenSSL >= 3.5 platforms skip it by
+# default anyway; -DOQS_ENABLE=OFF makes the build uniform and much
+# faster. Traditional algorithms are unaffected.
+softether_cmake_extra_flags: []

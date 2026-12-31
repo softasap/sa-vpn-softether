@@ -1,22 +1,24 @@
 [Unit]
 Description=SoftEther VPN Server
+Documentation=https://github.com/SoftEtherVPN/SoftEtherVPN
 After=network.target auditd.service
-ConditionPathExists=!{{softether_home}}/do_not_run
+ConditionPathExists=!{{ softether_home }}/do_not_run
 
 [Service]
-Type=forking
-EnvironmentFile=-{{softether_home}}
-ExecStart={{softether_home}}/vpnserver start
-ExecStop={{softether_home}}/vpnserver stop
-KillMode=process
+Type=exec
+TasksMax=infinity
+ExecStart={{ softether_home }}/vpnserver execsvc
+ExecStop={{ softether_home }}/vpnserver stop
 Restart=on-failure
 
-# Hardening
+# Hardening (ported from the upstream 5.x systemd/softether-vpnserver.service;
+# the legacy unit's dangling `EnvironmentFile=-{{ softether_home }}` — a
+# directory, never a valid env file — is dropped)
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=full
 ReadOnlyDirectories=/
-ReadWriteDirectories=-{{softether_home}}
+ReadWriteDirectories=-{{ softether_home }}
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_BROADCAST CAP_NET_RAW CAP_SYS_NICE CAP_SYS_ADMIN CAP_SETUID
 
 [Install]

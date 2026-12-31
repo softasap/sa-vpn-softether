@@ -2,6 +2,9 @@ box-example/roles
 *.retry
 tempfile
 local*.sh
-.venv/
-generated/
-
+.idea
+__pycache__/
+**/*/__pycache__
+*.pyc
+.ansible/
+.python-version

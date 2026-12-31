@@ -1,10 +1,36 @@
 sa-vpn-softether
 ================
 
+SoftEther multi-protocol VPN server (SSL-VPN, L2TP/IPsec, OpenVPN, MS-SSTP,
+L2TPv3, EtherIP over a single virtual hub) built from the pinned upstream
+source and wired as a service.
+
+Supported platforms (molecule-verified): Ubuntu 22.04/24.04, Debian
+11/12, EL9, Alpine 3.19. systemd everywhere; Alpine uses OpenRC.
+
 [![Build Status](https://travis-ci.org/softasap/sa-vpn-softether.svg?branch=master)](https://travis-ci.org/softasap/sa-vpn-softether)
 
+<!-- travis badge kept for history; CI now runs on GitHub Actions (.github/workflows/ci.yml) -->
 
 Example of use: check box-example
+
+Version policy
+--------------
+
+The role builds SoftEther from the official source releases. The legacy
+pin `4.34-9745-beta` (2020.04.05, SoftEtherVPN_Stable configure/make
+tree) was stale; since the boilerplate migration (2026-12-31) the role
+pins **5.2.5192** (github tag; internal version 5.02.5192, released
+2026-11-23) from the actively maintained
+[SoftEtherVPN/SoftEtherVPN](https://github.com/SoftEtherVPN/SoftEtherVPN)
+repository, verified by SHA-256 checksum of the source tarball
+(`softether_checksum`) and asserted at verify time via a
+`vpncmd ServerInfoGet` round-trip.
+
+Build requirements are installed by the role (see upstream
+`src/BUILD_UNIX.md`): cmake, gcc/g++, make, pkgconf, openssl, readline,
+ncurses, zlib and libsodium (EPEL on EL9 provides libsodium-devel;
+alpine builds with the upstream-documented `USE_MUSL=YES`).
 
 Possible configuration:
 ```YAML
@@ -13,7 +39,10 @@ softether_option_securenat: true
 softether_option_bridge: false
 
 softether_location: /opt
-softether_home: "{{softether_location}}/vpnserver"
+# 5.x layout: the working directory (vpn_server.config, generated/,
+# hamcore.se2) is libexec/softether/vpnserver under softether_location.
+# The legacy 4.x flat layout /opt/vpnserver is gone upstream.
+softether_home: "{{softether_location}}/libexec/softether/vpnserver"
 softether_lang: en
 softether_fqdn: "{{ansible_host}}"
 
@@ -56,6 +85,12 @@ softether_sysctl_conf_lines:
     }
 
 ```
+
+SECURITY note: the shipped defaults (hub users `test`/`test`, the IPsec
+pre-shared key in `defaults/main.yml`) are historical sample values kept
+for playbook compatibility. Scenario files embedding them are written
+with `no_log` (passwords never land in run logs), but you MUST override
+`softether_vpn_users` and `softether_ipsec_presharedkey` in real use.
 
 Simple:
 
@@ -138,6 +173,37 @@ If you ever needed to setup vpnserver on your own on later stage:
   softether_init_script: scenarios/dummy
 ```
 
+Install layout (5.x)
+--------------------
+
+The role compiles SoftEther 5.x with CMake and installs under
+`softether_location` (default `/opt`):
+
+* real binaries + state: `/opt/libexec/softether/<component>/`
+  (`vpnserver` working dir holds `vpn_server.config`, `generated/`,
+  `scenarios/`, `hamcore.se2`)
+* user wrappers on PATH after `option_add_to_path: true`:
+  `/opt/bin/vpnserver`, `/opt/bin/vpncmd`
+* source tree (build dir, role-managed): `/opt/src/SoftEtherVPN-<version>/`
+
+Re-converge semantics (changed vs. legacy): the legacy role deleted
+`vpn_server.config` and restarted the server on EVERY run, which wiped
+operator changes and broke idempotence. The port builds/installs only
+when the pinned version is absent (version stamp
+`{{ softether_home }}/.softether_version`), and the unattended setup
+scenario runs once, gated by
+`{{ softether_home }}/generated/.setup_complete`. Re-runs leave a
+running server untouched. Bumping `softether_version` triggers a
+rebuild; to re-run the scenario setup, delete the marker file.
+
+Services: on systemd platforms the role templates
+`/etc/systemd/system/vpnserver.service` (legacy service name kept, unit
+content ported to the 5.x `vpnserver execsvc` foreground interface with
+the upstream hardening set; the `make install`-dropped upstream
+`softether-vpnserver.service` remains disabled). On Alpine an OpenRC
+unit `/etc/init.d/vpnserver` (supervise-daemon) is installed. The
+legacy upstart init script is dropped — no supported platform runs
+upstart.
 
 Usage with ansible galaxy workflow
 ----------------------------------
@@ -274,6 +340,26 @@ You can also specify the proxy-server address if the connection should be
 relayed by the proxy-server. Specify it on the configuration file.
 
 
+Local testing (molecule)
+------------------------
+
+The default scenario builds the 4-platform libvirt matrix
+(ubuntu2404, debian13, rocky9, alpine319 — 4096 MB each, the compile is
+memory-hungry); the docker scenario covers ubuntu2404/ubuntu2604
+containers with real systemd (safe cgroup-v2 recipe).
+
+```bash
+poetry install
+make molecule-libvirt-converge   # iterate the converge gate (compiles ~5-15 min/platform)
+make molecule-libvirt            # full test: idempotence + GOLD verify
+make molecule-docker
+```
+
+The verify play executes the server: vpncmd version round-trip
+(`ServerInfoGet` reports 5.02.5192), `HubList` answers with the
+scenario hub, and the same query survives a service restart. A full VPN
+client handshake is out of scope (needs client infra + credentials).
+
 Copyright and license
 ---------------------
 
@@ -288,4 +374,3 @@ Join gitter discussion channel at [Gitter](https://gitter.im/softasap)
 Discover other roles at  http://www.softasap.com/roles/registry_generated.html
 
 visit our blog at http://www.softasap.com/blog/archive.html
-
