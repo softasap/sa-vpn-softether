@@ -1,2 +1,5 @@
-- src: softasap.sa-vpn-softether
-  name: sa-vpn-softether
+---
+roles:
+  - name: softasap.sa-vpn-softether
+    src: https://github.com/softasap/sa-vpn-softether.git
+    version: master

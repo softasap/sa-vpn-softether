@@ -23,14 +23,18 @@ UserCreate {{vpnuser.name}} /GROUP:none /REALNAME:none /NOTE:none
 UserPasswordSet {{vpnuser.name}} /PASSWORD:{{vpnuser.password}}
 {% endfor %}
 
-SstpEnable yes
-
+{# legacy `SstpEnable yes` + `OpenVpnEnable yes /PORTS:...` are GONE in
+   the 5.x vpncmd command set (verified live 2026-12-31: only
+   OpenVpnMakeConfig remains; SSTP and the OpenVPN-clone listener are
+   always enabled on the 5.x server, and 1194 is a default listener
+   port). Kept out of the scenario — they printed "Command not found"
+   on every setup run. softether_openvpn_port stays as documentation of
+   the openvpn listener port. #}
 {% if softether_option_ipsec %}
 IPsecEnable /L2TP:{{softether_ipsec_l2tp}} /L2TPRAW:{{softether_ipsec_l2tpraw}} /ETHERIP:{{softether_ipsec_etherip}} /PSK:{{softether_ipsec_presharedkey}} /DEFAULTHUB:vpn
 {% endif %}
 
 
 {% if softether_option_openvpn %}
-OpenVpnEnable yes /PORTS:1194
 OpenVpnMakeConfig ./generated/openvpn_config.zip
 {% endif %}
