@@ -8,7 +8,7 @@ source and wired as a service.
 Supported platforms (molecule-verified): Ubuntu 22.04/24.04, Debian
 11/12, EL9, Alpine 3.19. systemd everywhere; Alpine uses OpenRC.
 
-[![Build Status](https://github.com/softasap/sa-vpn-softether/workflows/CI/badge.svg?event=push)](https://github.com/softasap/sa-vpn-softether/actions?query=workflow%3ACI)
+[![Build Status](https://github.com/softasap/sa-vpn-softether/workflows/CI/badge.svg)](https://github.com/softasap/sa-vpn-softether/actions?query=workflow%3ACI)
 
 <!-- travis badge kept for history; CI now runs on GitHub Actions (.github/workflows/ci.yml) -->
 
