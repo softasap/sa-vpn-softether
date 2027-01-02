@@ -1,2 +1,37 @@
 ---
 # handlers file for sa-vpn-softether
+# The restart target is kept via listen: so downstream playbooks keep
+# working; the body branches per init system because the systemd path
+# needs daemon_reload: true — a plain service-module restart does NOT
+# re-read a changed unit file everywhere (sa-vnc-remote-desktop rocky9
+# lesson). docker_test convention: skip explicit restarts where
+# systemd-managed services are not available (boilerplate shape).
+- name: SoftEther | systemd restart
+  ansible.builtin.systemd:
+    name: vpnserver
+    state: restarted
+    enabled: true
+    daemon_reload: true
+  become: true
+  when: upstart_system == 'systemd'
+  listen: restart vpnserver
+
+- name: SoftEther | openrc restart
+  ansible.builtin.service:
+    name: vpnserver
+    state: restarted
+    enabled: true
+  become: true
+  when: upstart_system == 'openrc'
+  listen: restart vpnserver
+
+- name: SoftEther | Touch setup marker
+  # stamps the successful unattended setup (the legacy openvpn_config.zip
+  # `creates:` guard silently re-ran or never ran when the openvpn option
+  # was off; the marker gates the scenario exactly once regardless).
+  ansible.builtin.file:
+    path: "{{ softether_home }}/generated/.setup_complete"
+    state: touch
+    mode: "0644"
+  become: true
+  listen: "SoftEther | Touch setup marker"

@@ -1,16 +1,69 @@
 ---
+# RULE: no play-level become. The role must never inherit global root —
+# role tasks declare become: true individually where they need it.
+# Pre-tasks needing root carry their own become: true, which is NOT
+# inherited by include_role.
+#
+# gather_facts is off and python is bootstrapped inline: the generic/alpine319
+# box ships v3.18 repos with a stale index and no python3; molecule's own
+# silent python bootstrap can roll back (apk transactional errors), leaving
+# no python3 for the first setup gather. The raw bootstrap (apk update
+# first) is deterministic on fresh boxes; debian/rocky/docker images pass
+# through the `command -v python3` check.
 - name: Converge
   hosts: all
+  gather_facts: false
 
   pre_tasks:
-    - debug: msg="Pre tasks section for {{ansible_host}}"
+    - name: Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
 
-    - set_fact:
+    - name: Bootstrap python3 for Ansible (fresh boxes without it)
+      ansible.builtin.raw: |
+        command -v /usr/bin/python3 >/dev/null 2>&1 && exit 0
+        if command -v apk >/dev/null 2>&1; then apk update && apk add python3; \
+        elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y --no-install-recommends python3; \
+        elif command -v dnf >/dev/null 2>&1; then dnf install -y python3; \
+        else echo "no known package manager for python3 bootstrap"; exit 1; fi
+      become: true
+      changed_when: false
+
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    - name: Pre tasks debug
+      ansible.builtin.debug:
+        msg: "Pre tasks section for {{ ansible_host }}"
+
+    - name: Set default facts
+      ansible.builtin.set_fact:
         remote_ip_address: "{{ ansible_host }}"
 
-    - include_vars: "playbook_vars.yml"
+    # fresh generic boxes (seen on generic/rocky9) self-reboot mid-run when
+    # converge collides with first-boot background activity. rc 124 = still
+    # running after 300s: FAIL — rc 127 (no cloud-init) passes.
+    - name: Wait for cloud-init to settle on freshly created boxes
+      ansible.builtin.shell: timeout 300 cloud-init status --wait
+      changed_when: false
+      register: cloud_init_settle
+      failed_when: cloud_init_settle.rc == 124
 
-  roles:
-     - {
-        role: "sa-vpn-softether"
-       }
+    # cloud images ship months-old apt lists — refresh before the role
+    # installs packages. cache_valid_time keeps idempotence green;
+    # retries ride out unattended-upgrades holding the dpkg lock.
+    - name: Refresh apt package lists
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+      retries: 5
+      delay: 30
+      register: apt_refresh
+      until: apt_refresh is not failed
+      when: ansible_pkg_mgr == 'apt'
+
+  tasks:
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: "{{ role_under_test }}"

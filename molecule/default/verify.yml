@@ -1,0 +1,238 @@
+---
+# GOLD acceptance (boilerplate rule 4 — EXECUTE the server, not just
+# presence). SoftEther 5.2.5192 is PINNED (§2i), so verify asserts the
+# built version AND runs a real vpncmd local query round-trip:
+# `vpncmd localhost /SERVER /CMD ServerInfoGet` (version assert) and
+# `/CMD HubList` (parseable hub table from the scenario-created hub),
+# plus RESTART SURVIVAL — the service is restarted and the same vpncmd
+# query must still answer with the hub. Plus: layout stats, version
+# stamp, service liveness + enablement, process check.
+# A full VPN client handshake is a documented limit (needs client
+# infra + credentials) — the vpncmd round-trip is genuine exec-level
+# proof of the running server.
+- name: Verify SoftEther VPN server installation
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    # verify is a separate play — role defaults are NOT loaded here
+    # (sa-redis verify-var-precedence lesson), hence the literals
+    # (mirroring defaults/main.yml).
+    softether_location: /opt
+    softether_home: /opt/libexec/softether/vpnserver
+    softether_version: "5.2.5192"
+    softether_internal_version: "5.02 Build 5192"
+    vpncmd_bin: /opt/bin/vpncmd
+  tasks:
+    - name: Verify | Stat the real server binary and hamcore archive
+      ansible.builtin.stat:
+        path: "{{ softether_home }}/{{ item }}"
+      loop:
+        - vpnserver
+        - hamcore.se2
+        - lang.config
+        - vpn_server.config
+      register: softether_files
+
+    - name: Verify | Assert server layout in place
+      ansible.builtin.assert:
+        that:
+          - softether_files.results | map(attribute='stat.exists') | select('equalto', false) | list | length == 0
+        fail_msg: >-
+          missing in {{ softether_home }}:
+          {{ softether_files.results | selectattr('stat.exists', 'equalto', false) | map(attribute='item') | list }}
+        success_msg: "server layout complete under {{ softether_home }}"
+
+    - name: Verify | Stat the command-line wrappers
+      ansible.builtin.stat:
+        path: "{{ softether_location }}/bin/{{ item }}"
+      loop:
+        - vpnserver
+        - vpncmd
+      register: softether_wrappers
+
+    - name: Verify | Assert vpncmd/vpnserver wrappers in place
+      ansible.builtin.assert:
+        that:
+          - softether_wrappers.results | map(attribute='stat.exists') | select('equalto', false) | list | length == 0
+        fail_msg: "missing wrapper(s) in {{ softether_location }}/bin"
+        success_msg: "vpncmd + vpnserver wrappers in place"
+
+    - name: Verify | Read the installed-version stamp
+      ansible.builtin.slurp:
+        src: "{{ softether_home }}/.softether_version"
+      register: softether_stamp
+
+    - name: Verify | Assert the built version matches the pin
+      vars:
+        stamped_version: "{{ softether_stamp.content | b64decode | trim }}"
+      ansible.builtin.assert:
+        that:
+          - stamped_version == softether_version
+        fail_msg: "version stamp says {{ stamped_version }}, expected {{ softether_version }}"
+        success_msg: "version stamp matches pin {{ softether_version }}"
+
+    - name: Verify | Stat the service unit
+      ansible.builtin.stat:
+        path: "{{ '/etc/systemd/system/vpnserver.service' if ansible_service_mgr == 'systemd' else '/etc/init.d/vpnserver' }}"
+      register: softether_unit
+
+    - name: Verify | Assert service unit in place
+      ansible.builtin.assert:
+        that:
+          - softether_unit.stat.exists
+        fail_msg: "vpnserver service unit missing"
+        success_msg: "service unit in place ({{ softether_unit.stat.path }})"
+
+    - name: Verify | Service liveness + enablement (systemd)
+      when: ansible_service_mgr == 'systemd'
+      block:
+        - name: Verify | systemctl is-active
+          ansible.builtin.command: systemctl is-active vpnserver
+          register: softether_active
+          changed_when: false
+
+        - name: Verify | systemctl is-enabled
+          ansible.builtin.command: systemctl is-enabled vpnserver
+          register: softether_enabled
+          changed_when: false
+
+        - name: Verify | Assert service running and enabled
+          ansible.builtin.assert:
+            that:
+              - softether_active.stdout | trim == 'active'
+              - softether_enabled.rc == 0
+            fail_msg: "vpnserver not active/enabled (active={{ softether_active.stdout | trim }}, enabled rc={{ softether_enabled.rc }})"
+            success_msg: "vpnserver.service enabled + running"
+
+    - name: Verify | Service liveness + enablement (OpenRC)
+      when: ansible_service_mgr == 'openrc'
+      block:
+        - name: Verify | rc-service status
+          ansible.builtin.command: rc-service vpnserver status
+          register: softether_rc_status
+          changed_when: false
+
+        - name: Verify | rc-update shows the service scheduled
+          ansible.builtin.shell: rc-update show | grep vpnserver
+          register: softether_rc_update
+          changed_when: false
+
+        - name: Verify | Assert OpenRC service started and scheduled
+          ansible.builtin.assert:
+            that:
+              - softether_rc_status.rc == 0
+              - softether_rc_update.rc == 0
+            fail_msg: "OpenRC vpnserver not started/scheduled (status rc={{ softether_rc_status.rc }}, rc-update rc={{ softether_rc_update.rc }})"
+            success_msg: "vpnserver OpenRC service started + scheduled"
+
+    - name: Verify | vpnserver process is running
+      # /proc scan — self-match-proof and busybox-safe (busybox pgrep -x
+      # behaves differently; the comm check gates to the real server
+      # process).
+      ansible.builtin.shell: |
+        for p in /proc/[0-9]*/; do
+          read -r comm < "${p}comm" 2>/dev/null || continue
+          [ "$comm" = "vpnserver" ] || continue
+          printf '%s\n' "$(tr '\0' ' ' < "${p}cmdline" 2>/dev/null)"
+          exit 0
+        done
+        echo "no vpnserver process found" >&2
+        exit 2
+      changed_when: false
+      register: softether_proc
+
+    - name: Verify | Assert the server process carries the execsvc wiring
+      ansible.builtin.assert:
+        that:
+          - "'execsvc' in softether_proc.stdout"
+        fail_msg: "vpnserver process lacks execsvc wiring: {{ softether_proc.stdout }}"
+        success_msg: "vpnserver runs foreground execsvc ({{ softether_proc.stdout | trim }})"
+
+    - name: Verify | Wait for the vpnserver admin listener on 443
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 443
+        timeout: 120
+
+    # ---- GOLD: real vpncmd local query round-trip -----------------------
+    - name: Verify | GOLD — vpncmd version query (ServerInfoGet)
+      ansible.builtin.command:
+        argv:
+          - "{{ vpncmd_bin }}"
+          - localhost
+          - /SERVER
+          - /CMD
+          - ServerInfoGet
+      register: softether_serverinfo
+      changed_when: false
+
+    - name: Verify | GOLD — assert the built version answers over vpncmd
+      ansible.builtin.assert:
+        that:
+          - softether_serverinfo.stdout is match('(?s).*Version\s+\|\s*Version ' ~ softether_internal_version)
+        fail_msg: |-
+          ServerInfoGet did not report '{{ softether_internal_version }}':
+          {{ softether_serverinfo.stdout }}
+        success_msg: "GOLD: vpncmd ServerInfoGet reports '{{ softether_internal_version }}' (built from {{ softether_version }})"
+
+    - name: Verify | GOLD — vpncmd hub query (HubList)
+      ansible.builtin.command:
+        argv:
+          - "{{ vpncmd_bin }}"
+          - localhost
+          - /SERVER
+          - /CMD
+          - HubList
+      register: softether_hublist
+      changed_when: false
+
+    - name: Verify | GOLD — assert the scenario hub answers over vpncmd
+      ansible.builtin.assert:
+        that:
+          - softether_hublist.stdout is search('(?m)^Virtual Hub Name\s+\|vpn\s*$')
+        fail_msg: |-
+          HubList did not list the scenario hub 'vpn':
+          {{ softether_hublist.stdout }}
+        success_msg: "GOLD: vpncmd HubList round-trip answers — scenario hub 'vpn' served"
+
+    # ---- GOLD: restart survival -----------------------------------------
+    - name: Verify | Restart vpnserver (systemd)
+      ansible.builtin.systemd:
+        name: vpnserver
+        state: restarted
+        daemon_reload: true
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Restart vpnserver (OpenRC)
+      ansible.builtin.service:
+        name: vpnserver
+        state: restarted
+      when: ansible_service_mgr == 'openrc'
+
+    - name: Verify | Wait for the admin listener after restart
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 443
+        timeout: 120
+        delay: 5
+
+    - name: Verify | GOLD — HubList re-query after restart
+      ansible.builtin.command:
+        argv:
+          - "{{ vpncmd_bin }}"
+          - localhost
+          - /SERVER
+          - /CMD
+          - HubList
+      register: softether_hublist_after
+      changed_when: false
+
+    - name: Verify | GOLD — assert restart survival
+      ansible.builtin.assert:
+        that:
+          - softether_hublist_after.stdout is search('(?m)^Virtual Hub Name\s+\|vpn\s*$')
+        fail_msg: |-
+          vpncmd HubList did not answer with hub 'vpn' after a service restart:
+          {{ softether_hublist_after.stdout }}
+        success_msg: "GOLD: hub 'vpn' re-observed over vpncmd after vpnserver restart — restart survival proven"

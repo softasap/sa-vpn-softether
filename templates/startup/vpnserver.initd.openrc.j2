@@ -1,0 +1,47 @@
+#!/sbin/openrc-run
+# SoftEther VPN Server OpenRC unit (modern port; the legacy role shipped
+# only upstart/systemd wiring). Uses vpnserver's OWN daemon protocol
+# (`vpnserver start` / `vpnserver stop`, rc=0 both when already in the
+# requested state — verified live on musl) instead of supervise-daemon +
+# execsvc: the foreground execsvc mode under supervise-daemon mis-tracks
+# the daemon (observed 2026-12-31 on the musl build: orphaned listener
+# holding the ports while openrc marks the service failed), while
+# vpnserver's internal start/stop IPC is the vendor-blessed lifecycle.
+# The daemon child still runs as `vpnserver execsvc`, so process-level
+# checks stay uniform across systemd/OpenRC.
+
+name="vpnserver"
+description="SoftEther VPN Server"
+
+DAEMON="{{ softether_home }}/vpnserver"
+
+depend() {
+    need localmount
+    after bootmisc net
+}
+
+start() {
+    ebegin "Starting SoftEther VPN Server"
+    # stdio MUST NOT be an rc-service logger pipe: the daemonized child
+    # (vpnserver start forks + execs `vpnserver execsvc`) inherits these
+    # fds, and once rc-service closes the pipe any daemon write raises
+    # SIGPIPE and kills it silently — observed on alpine 3.19 musl as a
+    # daemon that vanishes between start and first bind (2026-12-31).
+    ${DAEMON} start </dev/null >/dev/null 2>&1
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping SoftEther VPN Server"
+    ${DAEMON} stop </dev/null >/dev/null 2>&1
+    eend $?
+}
+
+status() {
+    if pgrep vpnserver > /dev/null 2>&1; then
+        echo "status: started"
+        return 0
+    fi
+    echo "status: stopped"
+    return 1
+}
